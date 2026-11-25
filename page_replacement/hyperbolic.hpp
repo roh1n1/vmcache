@@ -122,8 +122,14 @@ struct HyperbolicPolicy : ReplacementPolicy {
       }
    }
 
-   // Promotion scan: sequential walk, same as CLOCK's.
+   // Promotion scan: sequential window like CLOCK's, hottest first, i.e. highest
+   // priority (accesses per time in the cache) first.
    void scanResident(u64 batch, const function<void(PID)>& fn) override {
-      residentSet.iterateClockBatch(batch, fn);
+      u64 now = clock.load(std::memory_order_relaxed);
+      vector<std::pair<double, PID>> window;
+      residentSet.iterateClockBatch(batch, [&](PID pid) { window.push_back({priority(pid, now), pid}); });
+      std::sort(window.begin(), window.end(), [](auto& a, auto& b) { return a.first > b.first; });
+      for (auto& w : window)
+         fn(w.second);
    }
 };

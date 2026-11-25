@@ -1378,9 +1378,12 @@ vector<PID> BufferManager::collectPromotionBatch(PID currentPid) {
       // Only promote REMOTE tier pages
       if (PageState::getTier(v) != PageState::TIER_REMOTE) return;
 
-      // Check if hot (Unlocked = accessed since last clock sweep)
+      // Hotness is the policy's call: scanResident only offers hot pages
+      // (policy.hpp). This check is only about whether the page can be locked:
+      // tryLockX does not look at the state, it swaps from whatever it is given,
+      // so a page held by readers or a writer must not get here.
       u64 state = PageState::getState(v);
-      if (state != PageState::Unlocked) return;
+      if (state != PageState::Unlocked && state != PageState::Marked) return;
 
       // Try to lock
       if (ps.tryLockX(v)) {

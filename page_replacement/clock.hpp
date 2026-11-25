@@ -45,7 +45,12 @@ struct ClockPolicy : ReplacementPolicy {
       return state == PageState::Marked;
    }
 
+   // Hot = Unlocked: referenced since the last sweep (a swept, untouched page
+   // is Marked, and a Marked page is a victim candidate, not a hot one).
    void scanResident(u64 batch, const function<void(PID)>& fn) override {
-      residentSet.iterateClockBatch(batch, fn);
+      residentSet.iterateClockBatch(batch, [&](PID pid) {
+         if (PageState::getState(pageState[pid].stateAndVersion.load()) == PageState::Unlocked)
+            fn(pid);
+      });
    }
 };

@@ -30,7 +30,8 @@ struct RandomPolicy : ReplacementPolicy {
       }
    }
 
-   // Promotion scan: sequential walk, same as CLOCK's.
+   // Promotion scan: sequential walk, same as CLOCK's. No notion of hotness, so
+   // every resident page counts as a candidate.
    void scanResident(u64 batch, const function<void(PID)>& fn) override {
       residentSet.iterateClockBatch(batch, fn);
    }

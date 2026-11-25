@@ -104,8 +104,11 @@ struct LeanEvictPolicy : ReplacementPolicy {
    }
 
    // Promotion scan: sequential walk. Hot (= Unlocked) pages are exactly the
-   // ones outside the cooling stage, so the caller's "Unlocked means hot" holds.
+   // ones outside the cooling stage (Marked).
    void scanResident(u64 batch, const function<void(PID)>& fn) override {
-      residentSet.iterateClockBatch(batch, fn);
+      residentSet.iterateClockBatch(batch, [&](PID pid) {
+         if (PageState::getState(pageState[pid].stateAndVersion.load()) == PageState::Unlocked)
+            fn(pid);
+      });
    }
 };

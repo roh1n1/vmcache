@@ -71,9 +71,13 @@ struct ReplacementPolicy {
       return state == PageState::Unlocked || state == PageState::Marked;
    }
 
-   // Call fn(pid) for resident pages, scanning a window of `batch` slots and
-   // advancing the scan position. Used by the promotion path to find other
-   // hot pages to migrate together with the one being promoted.
-   // Phase 1: hotness is still decided by the caller (state == Unlocked).
+   // Call fn(pid) for the HOT resident pages of a window of about `batch` pages,
+   // hottest first, advancing the scan position if the policy scans
+   // sequentially. Used by the promotion path to find other hot pages to
+   // migrate together with the one being promoted. "Hot" is the policy's own
+   // notion (CLOCK: referenced since the last sweep; LRU: most recently used;
+   // Hyperbolic/WATT: highest page value in the window; random: no notion, every
+   // page counts). The caller only checks the tier and takes the page lock, and
+   // stops after it has enough, so the order matters.
    virtual void scanResident(u64 batch, const function<void(PID)>& fn) = 0;
 };
