@@ -30,6 +30,11 @@ struct ReplacementPolicy {
    // Name used by REPLACEMENT=<name> and in log output.
    virtual const char* name() const = 0;
 
+   // Is this resident page dirty (modified since it was read from SSD)? Set by
+   // the buffer manager after construction; only write-aware policies use it.
+   // Empty means "unknown": treat every page as clean.
+   function<bool(PID)> isDirty;
+
    // A page became resident in this tier (new page, page fault, promotion
    // into this tier, or demotion into this tier).
    virtual void onInsert(PID pid) = 0;

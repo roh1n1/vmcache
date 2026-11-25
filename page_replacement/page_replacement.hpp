@@ -10,6 +10,7 @@
 #include "history.hpp"
 #include "lru2.hpp"
 #include "arc.hpp"
+#include "cflru.hpp"
 
 // Build the policy named by REPLACEMENT (default "clock") for one tier.
 // virtCount = number of PIDs, sizes the shared PageHistory of policies that
@@ -29,6 +30,10 @@ static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageSta
       return new Lru2Policy(sharedPageHistory(virtCount));
    if (name == "arc")
       return new ArcPolicy(maxCount);
-   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2, arc" << endl;
+   if (name == "cflru") {
+      const char* pct = getenv("CFLRU_WINDOW_PCT");  // clean-first window, % of pool
+      return new CflruPolicy(maxCount, pct ? atoi(pct) : 30);
+   }
+   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2, arc, cflru" << endl;
    exit(EXIT_FAILURE);
 }

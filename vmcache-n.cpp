@@ -942,6 +942,13 @@ BufferManager::BufferManager() {
 
    trackAccess = dramPool->policy->needsOnAccess() || (remotePool && remotePool->policy->needsOnAccess());
 
+   // Write-aware policies ask whether a page is dirty (virtMem is mapped later,
+   // the lambda only runs once the benchmark is going).
+   auto pageIsDirty = [this](PID p) { return virtMem[p].dirty; };
+   dramPool->policy->isDirty = pageIsDirty;
+   if (remotePool)
+      remotePool->policy->isDirty = pageIsDirty;
+
    // 4-parameter migration policy (Hyrise-style)
    userDramReadRatio = envOrDouble("DRAM_READ_RATIO", 1.0);
    userDramWriteRatio = envOrDouble("DRAM_WRITE_RATIO", 1.0);
