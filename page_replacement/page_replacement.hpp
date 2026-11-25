@@ -9,6 +9,7 @@
 #include "lean_evict.hpp"
 #include "history.hpp"
 #include "lru2.hpp"
+#include "arc.hpp"
 
 // Build the policy named by REPLACEMENT (default "clock") for one tier.
 // virtCount = number of PIDs, sizes the shared PageHistory of policies that
@@ -26,6 +27,8 @@ static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageSta
       return new LeanEvictPolicy(maxCount, pageState);
    if (name == "lru2")
       return new Lru2Policy(sharedPageHistory(virtCount));
-   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2" << endl;
+   if (name == "arc")
+      return new ArcPolicy(maxCount);
+   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2, arc" << endl;
    exit(EXIT_FAILURE);
 }
