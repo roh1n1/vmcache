@@ -19,13 +19,13 @@
 //  * Write-awareness only pays off when a page goes to SSD. Demotion DRAM ->
 //    remote writes nothing back, so there the rule just reorders eviction.
 //
-// Structure and cost are those of lru.hpp: one list per tier behind one mutex.
-// The window scan runs under that mutex but stops at the first clean page.
+// Structure is that of lru.hpp: one list per tier behind one mutex. The window
+// scan runs under that mutex: up to `window` dirty-flag reads per eviction batch.
 
+#include <deque>
 #include <list>
 #include <mutex>
 #include <unordered_map>
-#include <unordered_set>
 
 struct CflruPolicy : ReplacementPolicy {
    u64 window;  // clean-first window, in pages
@@ -79,34 +79,41 @@ struct CflruPolicy : ReplacementPolicy {
 
    // The simulator's rule, repeated for each victim: first clean page among the
    // oldest `window` pages not yet chosen, else the oldest page not yet chosen.
+   // Done in ONE pass over the list per call (same victims, same order): picking
+   // a clean page removes it, so every dirty page before it still counts toward
+   // the window. Walk the list oldest first with D = dirty pages passed and still
+   // present (kept in the FIFO `dirtyQ`, oldest first):
+   //   D >= window : the window is all dirty -> victim is the oldest dirty page
+   //   next is clean: it is in the window (D < window) -> victim
+   //   next is dirty: D++
+   //   list ended   : the window is all dirty -> victim is the oldest dirty page
+   // A page after a long dirty prefix (e.g. right after loading, when everything
+   // is dirty) thus costs one scan, not one scan per victim.
+   // `out` already holds what earlier calls offered, so the sequence is rebuilt
+   // from the start and only the part after those is appended.
    void selectVictims(u64 n, vector<PID>& out) override {
       std::lock_guard<std::mutex> g(mutex);
       u64 skip = out.size() < order.size() ? out.size() : 0;
-      std::unordered_set<PID> taken;
-      for (u64 k = 0; k < skip + n && taken.size() < order.size(); ++k) {
-         PID oldest = 0, clean = 0;
-         bool haveOldest = false, haveClean = false;
-         u64 seen = 0;
-         for (auto it = order.begin(); it != order.end() && seen < window; ++it) {
-            if (taken.count(*it))
-               continue;
-            if (!haveOldest) {
-               oldest = *it;
-               haveOldest = true;
-            }
-            if (!dirty(*it)) {
-               clean = *it;
-               haveClean = true;
-               break;
-            }
-            ++seen;
+      u64 target = skip + n, picked = 0;
+      std::deque<PID> dirtyQ;
+      auto it = order.begin();
+      auto pick = [&](PID pid) {
+         if (picked++ >= skip)
+            out.push_back(pid);
+      };
+      while (picked < target) {
+         if (dirtyQ.size() >= window || it == order.end()) {
+            if (dirtyQ.empty())
+               break;  // nothing left
+            pick(dirtyQ.front());
+            dirtyQ.pop_front();
+            continue;
          }
-         if (!haveOldest)
-            break;
-         PID pick = haveClean ? clean : oldest;
-         taken.insert(pick);
-         if (k >= skip)
-            out.push_back(pick);
+         PID pid = *it++;
+         if (dirty(pid))
+            dirtyQ.push_back(pid);
+         else
+            pick(pid);
       }
    }
 
