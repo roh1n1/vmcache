@@ -12,6 +12,7 @@
 #include "arc.hpp"
 #include "cflru.hpp"
 #include "lru_wsr.hpp"
+#include "hyperbolic.hpp"
 
 // Build the policy named by REPLACEMENT (default "clock") for one tier.
 // virtCount = number of PIDs, sizes the shared PageHistory of policies that
@@ -37,6 +38,10 @@ static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageSta
    }
    if (name == "lruwsr")
       return new LruWsrPolicy();
-   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2, arc, cflru, lruwsr" << endl;
+   if (name == "hyperbolic") {
+      const char* s = getenv("HYPERBOLIC_SAMPLE");  // pages sampled per victim
+      return new HyperbolicPolicy(maxCount, virtCount, s ? atoi(s) : 20);
+   }
+   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2, arc, cflru, lruwsr, hyperbolic" << endl;
    exit(EXIT_FAILURE);
 }
