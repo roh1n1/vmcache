@@ -34,6 +34,11 @@ struct ReplacementPolicy {
    // into this tier, or demotion into this tier).
    virtual void onInsert(PID pid) = 0;
 
+   // A page moved into this tier from another tier (demotion or promotion).
+   // Unlike onInsert it was not accessed. The default treats it as onInsert;
+   // override it only if the policy keeps access history (see history.hpp).
+   virtual void onMigrateIn(PID pid) { onInsert(pid); }
+
    // A page left this tier (evicted to SSD, demoted, or promoted away).
    virtual void onRemove(PID pid) = 0;
 

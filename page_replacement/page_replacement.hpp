@@ -7,10 +7,13 @@
 #include "random.hpp"
 #include "lru.hpp"
 #include "lean_evict.hpp"
+#include "history.hpp"
+#include "lru2.hpp"
 
 // Build the policy named by REPLACEMENT (default "clock") for one tier.
-// Exits with the list of valid names if the name is unknown.
-static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageState) {
+// virtCount = number of PIDs, sizes the shared PageHistory of policies that
+// keep access history. Exits with the list of valid names if the name is unknown.
+static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageState, u64 virtCount) {
    const char* env = getenv("REPLACEMENT");
    string name = env ? env : "clock";
    if (name == "clock")
@@ -21,6 +24,8 @@ static ReplacementPolicy* makeReplacementPolicy(u64 maxCount, PageState* pageSta
       return new LruPolicy();
    if (name == "leanevict")
       return new LeanEvictPolicy(maxCount, pageState);
-   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict" << endl;
+   if (name == "lru2")
+      return new Lru2Policy(sharedPageHistory(virtCount));
+   cerr << "unknown REPLACEMENT='" << name << "'; available: clock, random, lru, leanevict, lru2" << endl;
    exit(EXIT_FAILURE);
 }

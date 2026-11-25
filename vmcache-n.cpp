@@ -607,7 +607,7 @@ struct GuardO {
                         bm.migratePages(toPromote, bm.dramPool->nodeId);
                         for (PID p : toPromote) {
                            bm.remotePool->policy->onRemove(p);
-                           bm.dramPool->policy->onInsert(p);
+                           bm.dramPool->policy->onMigrateIn(p);
                            u64 vv = bm.getPageState(p).stateAndVersion.load();
                            bm.getPageState(p).stateAndVersion.store(
                               PageState::withTier(vv, PageState::TIER_DRAM),
@@ -930,10 +930,10 @@ BufferManager::BufferManager() {
       pageState[i].init();
 
    // Create BufferPool hierarchy (one replacement policy instance per tier)
-   dramPool = new BufferPool(physCount, dramNode, makeReplacementPolicy(physCount, pageState));
+   dramPool = new BufferPool(physCount, dramNode, makeReplacementPolicy(physCount, pageState, virtCount));
 
    if (remoteSize > 0) {
-      remotePool = new BufferPool(remotePhysCount, remoteNode, makeReplacementPolicy(remotePhysCount, pageState));
+      remotePool = new BufferPool(remotePhysCount, remoteNode, makeReplacementPolicy(remotePhysCount, pageState, virtCount));
       dramPool->targetPool = remotePool;  // Chain: DRAM → REMOTE → SSD
    } else {
       remotePool = nullptr;
@@ -1135,7 +1135,7 @@ Page* BufferManager::fixX(PID pid) {
                      // Update tracking for all promoted pages
                      for (PID p : toPromote) {
                         remotePool->policy->onRemove(p);
-                        dramPool->policy->onInsert(p);
+                        dramPool->policy->onMigrateIn(p);
 
                         // Update tier to DRAM
                         u64 v = getPageState(p).stateAndVersion.load();
@@ -1200,7 +1200,7 @@ Page* BufferManager::fixS(PID pid) {
                      // Update tracking for all promoted pages
                      for (PID p : toPromote) {
                         remotePool->policy->onRemove(p);
-                        dramPool->policy->onInsert(p);
+                        dramPool->policy->onMigrateIn(p);
 
                         u64 v = getPageState(p).stateAndVersion.load();
                         getPageState(p).stateAndVersion.store(
@@ -1500,7 +1500,7 @@ void BufferPool::evict(BufferManager* bm, bool bypassTarget, u64 minPages) {
 
       for (PID pid : toEvict) {
          policy->onRemove(pid);
-         targetPool->policy->onInsert(pid);
+         targetPool->policy->onMigrateIn(pid);
          // Transition: Locked(this tier) → Unlocked(target tier), version++
          bm->getPageState(pid).unlockXWithTier(
             (targetPool->nodeId == bm->dramPool->nodeId) ? PageState::TIER_DRAM : PageState::TIER_REMOTE
