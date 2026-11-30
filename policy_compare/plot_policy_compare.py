@@ -20,6 +20,8 @@ Charts (chart design: the dataviz skill's rules, light surface):
   05 throughput over time  small multiples, one panel per policy
   06 reads per transaction bars (KB of SSD reads per tx, the paper's "effectiveness")
   07 writes per transaction bars (KB of SSD writes per tx, the paper's "write awareness")
+  08 reads per tx over time small multiples, 5-second sliding window (shows the warm-up)
+  09 reads per tx, late     bars, last third of each run (less warm-up than chart 06)
 Clock is the baseline and is drawn gray; the other policies are blue.
 """
 import csv
@@ -241,31 +243,22 @@ def bar_chart(data, title, subtitle, ylabel, path, config_line):
     plt.close(fig)
 
 
-def over_time_chart(runs, path, config_line):
-    """Small multiples: one panel per policy, its mean tx/s per second in blue, the others gray."""
-    pols = [p for p, rs in runs.items()]
-    series = OrderedDict()
-    for p in pols:
-        by_ts = {}
-        for r in runs[p]:
-            for ts, tx, *_ in r["rows"]:
-                by_ts.setdefault(ts, []).append(tx)
-        series[p] = sorted((ts, sum(v) / len(v)) for ts, v in by_ts.items())
+def small_multiples_chart(series, title, subtitle, ylabel, path, config_line, ymax):
+    """One panel per policy: its line in blue, every other policy in gray. series: policy -> [(x, y)]."""
+    pols = list(series.keys())
     ncol = 5
     nrow = max(1, math.ceil(len(pols) / ncol))
     fig, axes = plt.subplots(nrow, ncol, figsize=(CSS_W * 1.2 / 100, (150 * nrow + 120) / 100), dpi=DPI,
                              sharex=True, sharey=True, facecolor=SURFACE, squeeze=False)
     fig.subplots_adjust(left=0.065, right=0.985, top=1 - 78 / (150 * nrow + 120), bottom=0.12, wspace=0.12, hspace=0.45)
-    fig.text(0.02, 1 - 24 / (150 * nrow + 120), "Throughput over time", fontsize=15, fontweight="bold", ha="left", va="center")
-    fig.text(0.02, 1 - 50 / (150 * nrow + 120), "tx/s per second of the run, mean of the runs; the other policies in gray for comparison",
-             fontsize=10, color=INK2, ha="left", va="center")
+    fig.text(0.02, 1 - 24 / (150 * nrow + 120), title, fontsize=15, fontweight="bold", ha="left", va="center")
+    fig.text(0.02, 1 - 50 / (150 * nrow + 120), subtitle, fontsize=10, color=INK2, ha="left", va="center")
     fig.text(0.02, 0.025, config_line, fontsize=8, color=INK2, ha="left", va="center")
-    ymax = nice_max(max([tx for s in series.values() for _, tx in s] + [1]) * 1.05)
     for k, p in enumerate(pols):
         ax = axes[k // ncol][k % ncol]
-        for q, s in series.items():
-            if q != p and s:
-                ax.plot([t for t, _ in s], [v for _, v in s], color=GRAY, linewidth=pt(1), alpha=0.5, zorder=2)
+        for q, sr in series.items():
+            if q != p and sr:
+                ax.plot([t for t, _ in sr], [v for _, v in sr], color=GRAY, linewidth=pt(1), alpha=0.5, zorder=2)
         if series[p]:
             ax.plot([t for t, _ in series[p]], [v for _, v in series[p]], color=BLUE, linewidth=pt(2),
                     solid_capstyle="round", solid_joinstyle="round", zorder=4)
@@ -273,8 +266,8 @@ def over_time_chart(runs, path, config_line):
             ax.text(0.5, 0.5, "no data", transform=ax.transAxes, ha="center", va="center", fontsize=8, color=INK2)
         ax.set_title(p, fontsize=10, color=INK, loc="left", pad=6)
         ax.set_ylim(0, ymax)
-        for s in ("top", "right", "left"):
-            ax.spines[s].set_visible(False)
+        for sp in ("top", "right", "left"):
+            ax.spines[sp].set_visible(False)
         ax.spines["bottom"].set_color(AXIS)
         ax.spines["bottom"].set_linewidth(pt(1))
         ax.yaxis.grid(True, color=GRID, linewidth=pt(1), linestyle="-")
@@ -283,13 +276,67 @@ def over_time_chart(runs, path, config_line):
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(fmt_tick))
         ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(3))
         if k % ncol == 0:
-            ax.set_ylabel("tx/s", fontsize=8, color=INK2)
+            ax.set_ylabel(ylabel, fontsize=8, color=INK2)
         if k + ncol >= len(pols):   # nothing below this panel
             ax.set_xlabel("seconds", fontsize=8, color=INK2)
     for k in range(len(pols), nrow * ncol):
         axes[k // ncol][k % ncol].axis("off")
     fig.savefig(path, dpi=DPI, facecolor=SURFACE)
     plt.close(fig)
+
+
+def over_time_chart(runs, path, config_line):
+    """Throughput per second, mean of the runs."""
+    series = OrderedDict()
+    for p in runs:
+        by_ts = {}
+        for r in runs[p]:
+            for ts, tx, *_ in r["rows"]:
+                by_ts.setdefault(ts, []).append(tx)
+        series[p] = sorted((ts, sum(v) / len(v)) for ts, v in by_ts.items())
+    ymax = nice_max(max([tx for s in series.values() for _, tx in s] + [1]) * 1.05)
+    small_multiples_chart(series, "Throughput over time",
+                          "tx/s per second of the run, mean of the runs; the other policies in gray for comparison",
+                          "tx/s", path, config_line, ymax)
+
+
+def reads_over_time_chart(runs, path, config_line, window=5):
+    """SSD KB read per transaction over a sliding window of `window` seconds, mean of the runs.
+    Falls during the run as memory warms up; a policy that misses less ends lower."""
+    series = OrderedDict()
+    allv = []
+    for p in runs:
+        by_ts = {}
+        for r in runs[p]:
+            rows = r["rows"]
+            for i, (ts, *_rest) in enumerate(rows):
+                w = rows[max(0, i - window + 1):i + 1]
+                tx = sum(x[1] for x in w)
+                if tx > 0:
+                    by_ts.setdefault(ts, []).append(sum(x[2] for x in w) * 1024.0 / tx)
+        series[p] = sorted((ts, sum(v) / len(v)) for ts, v in by_ts.items())
+        allv += [v for _, v in series[p]]
+    allv.sort()
+    cap = allv[int(0.97 * (len(allv) - 1))] if allv else 1.0   # a window with almost no transactions would flatten the rest
+    ymax = nice_max(cap * 1.1)
+    small_multiples_chart(series, "SSD reads per transaction over time",
+                          f"KB read from SSD per transaction, {window}-second sliding window, mean of the runs; the other policies in gray",
+                          "KB/tx", path, config_line, ymax)
+
+
+def late_reads_per_tx(runs):
+    """policy -> per-run KB read per transaction over the last third of the run (after the warm-up)."""
+    out = OrderedDict()
+    for p, rs in runs.items():
+        vals = []
+        for r in rs:
+            rows = r["rows"]
+            start = (max(x[0] for x in rows) + 1) * 2 // 3
+            tx = sum(x[1] for x in rows if x[0] >= start)
+            if tx > 0:
+                vals.append(sum(x[2] for x in rows if x[0] >= start) * 1024.0 / tx)
+        out[p] = vals
+    return out
 
 
 def write_summary(runs, results, tag=None):
@@ -352,8 +399,12 @@ def main():
               "pages per second swapped between DRAM and remote memory (every page promoted pushes one out)",
               "swaps/s", os.path.join(results, plots_dir, "04_migrations.png"), config_line)
     over_time_chart(runs, os.path.join(results, plots_dir, "05_throughput_over_time.png"), config_line)
+    reads_over_time_chart(runs, os.path.join(results, plots_dir, "08_reads_per_tx_over_time.png"), config_line)
+    bar_chart(late_reads_per_tx(runs), "SSD reads per transaction, last third of the run",
+              "KB read from SSD per transaction after the warm-up, lower is better",
+              "KB/tx", os.path.join(results, plots_dir, "09_reads_per_tx_late.png"), config_line)
     print("wrote", write_summary(runs, results, tag))
-    print("wrote", len(STATS) + 2, "plots to", os.path.join(results, plots_dir))
+    print("wrote", len(STATS) + 4, "plots to", os.path.join(results, plots_dir))
 
 
 if __name__ == "__main__":
