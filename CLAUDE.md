@@ -103,9 +103,10 @@ Names: `clock random lru leanevict lru2 arc cflru lruwsr hyperbolic watt`.
 Compare them on TPC-C in 3-tier (runs each policy `RUNS` times, then plots
 throughput, SSD reads/writes, migrations, throughput over time, reads/writes
 per transaction): `./policy_compare/run_policy_compare.sh`. Results land in
-`policy_compare/results/<timestamp>/` (logs, `summary.csv`, `plots/`); settings
-are environment overrides, listed at the top of the script. It uses a regular
-`BLOCK` file (default `/tmp/bm`) and refuses block devices.
+`policy_compare/results/<timestamp>/` (logs, `summary_round1_300s.csv`,
+`plots_round1_300s/`); settings are environment overrides, listed at the top of
+the script. It uses a regular `BLOCK` file (default `/tmp/bm`) and refuses block
+devices.
 
 `BLOCK` is **overwritten** by the binaries (pages are written from byte 0). The
 sweep and repro scripts have no default for it: `check_block.sh` (sourced by
@@ -114,6 +115,33 @@ mounted partition (`ALLOW_MOUNTED_BLOCK=1` overrides). They used to default to
 `/dev/nvme0n1`, which on `dbserver2` is the system disk (`/boot`, `/boot/efi`,
 and the LVM volume holding `/`). Use a regular file (`truncate -s 20G /tmp/bm`)
 or a spare device.
+
+### Paper-scale policy runs (185 GB TPC-C, 32 GB DRAM + 32 GB remote)
+
+- `DATASIZE=1024` is about 185 GB (about 0.18 GB per warehouse). `BLOCK` lives in
+  `/ssd_root/pillai37` on a shared disk with about 190 GB free: 190 GB filled it
+  once, so stay at 185 GB and delete the file when done.
+- **Build once, reuse.** `vmcache-n` (TPC-C only, off by default): `SAVE_DB=1`
+  flushes dirty pages and writes `BLOCK.meta` at the end of a run; `LOAD_DB=1`
+  skips the load and restores from it. The sweep script wraps them as `REUSE_DB=1`
+  (add `HAVE_DB=1` if `BLOCK` already holds a saved database). Runs change the
+  database, so each policy starts from slightly drifted data. A crashed run leaves
+  no `BLOCK.meta`, so the next run rebuilds.
+- **`WARMUP=1`** (`WARMUP_PCT`, default 90; `WARMUP_THREADS`, default 64) fills both
+  tiers before the measured run. Without it a reused database starts with empty
+  pools and a 5-minute run evicts nothing, so the policies cannot be told apart.
+  `WARMUP_PCT=95` makes evictions to SSD start right away.
+- **`PROMOTE_BATCH` (default 64) changes who looks fast.** Each policy decides how
+  many pages it offers as hot: CLOCK offers about 7, the others fill the batch.
+  Compare policies only at the same `PROMOTE_BATCH`; the scan window is
+  `PROMOTE_BATCH` x `PROMOTE_BATCH_SCAN_MULTIPLIER`. Both 64 and 7 were run.
+- Full sweep, about 1 hour 40 minutes for ten policies at 5 minutes each:
+  `REUSE_DB=1 WARMUP=1 WARMUP_PCT=95 PHYSGB=32 REMOTEGB=32 VIRTGB=256
+  DATASIZE=1024 THREADS=8 RUNFOR=300 RUNS=1 BLOCK=/ssd_root/pillai37/bm
+  ./policy_compare/run_policy_compare.sh`
+- `merge_results.sh` combines separate sweeps into one folder;
+  `make_comparison_pdf.py` puts two sweeps' charts side by side in a PDF.
+  Charts `10_tx_per_ssd_read` and `11_tx_per_swap` are in each `plots_*` folder.
 
 ## Gotchas
 
@@ -147,6 +175,18 @@ or a spare device.
   backing file. Never `git add -f` anything there.
 - **`.git` is ~5.5 GB** from one orphaned blob. A network clone is ~16 MB; only
   local copies suffer. `git gc --prune=now` reclaims it.
+- **Only one `vmcache-n` can run at a time.** Each process reserves about 32k
+  async I/O slots and `fs.aio-max-nr` is 65536, so a second one fails with
+  `io_setup error: -11`. Also never rebuild `./vmcache-n` while a sweep runs.
+- **Page loads are capped at about 1,000 pages per second** in the normal fault
+  path (suspected cause: per-page `mbind` with `MPOL_MF_MOVE` takes a global
+  kernel lock, `lru_add_drain_all`). This sets the 4 to 5 MB/s SSD read ceiling
+  and the low tx/s; `WARMUP` avoids it by setting the memory policy per thread.
+- **`SAVE_DB` flushes on one thread on purpose:** with 32 GB pools the process
+  has about 65k memory mappings (`vm.max_map_count` is 65530), and creating a
+  thread then fails with `EAGAIN`.
+- **SSD writes are zero in these runs** (clean pages are dropped without a write
+  and TPC-C changes few pages), so the write charts are flat.
 
 ## Known gaps
 
