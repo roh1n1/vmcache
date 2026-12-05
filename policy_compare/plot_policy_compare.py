@@ -7,10 +7,11 @@ results_dir defaults to the newest policy_compare/results/<timestamp>/.
 All ten policies are always drawn; one with no usable run (not run, crashed or
 timed out) shows "no data". --only-run draws just the policies that were run.
 --max-run N uses only runs 1..N (e.g. 1 for "round 1" of an interleaved sweep);
---tag NAME writes plots_NAME/ and summary_NAME.csv instead of plots/ and summary.csv.
+--tag NAME replaces the default round name. Output goes to plots_<round>_<RUNFOR>s/ and
+summary_<round>_<RUNFOR>s.csv, e.g. plots_round2_150s/ for a sweep of 2 runs of 150 s each.
 
 Reads <results_dir>/logs/<policy>_run<k>.log (vmcache-n output) and writes
-<results_dir>/plots/*.png and <results_dir>/summary.csv. Needs matplotlib.
+<results_dir>/plots_<round>_<RUNFOR>s/*.png and <results_dir>/summary_<round>_<RUNFOR>s.csv. Needs matplotlib.
 
 Charts (chart design: the dataviz skill's rules, light surface):
   01 throughput            bars, mean of the runs, dots = individual runs
@@ -368,7 +369,6 @@ def main():
     only_run = "--only-run" in args
     if only_run:
         args.remove("--only-run")
-    plots_dir = "plots_" + tag if tag else "plots"
     if args:
         results = args[0]
     else:
@@ -379,7 +379,6 @@ def main():
     runs = load(results, max_run, only_run)
     if not any(runs.values()):
         sys.exit(f"no usable logs in {results}/logs")
-    os.makedirs(os.path.join(results, plots_dir), exist_ok=True)
     cfg = {}
     cfg_path = os.path.join(results, "config.txt")
     if os.path.exists(cfg_path):
@@ -388,6 +387,11 @@ def main():
                 k, v = line.strip().split("=", 1)
                 cfg[k] = v
     n_runs = max(len(r) for r in runs.values())
+    # Output names say which runs and how long they were, so charts of different sweeps are not confused:
+    # plots_round2_150s/ = both rounds of a sweep with 150 s runs; --max-run 1 gives plots_round1_150s/.
+    name = (tag or f"round{max_run if max_run is not None else n_runs}") + (f"_{cfg['RUNFOR']}s" if cfg.get("RUNFOR") else "")
+    plots_dir = "plots_" + name
+    os.makedirs(os.path.join(results, plots_dir), exist_ok=True)
     config_line = (f"TPC-C, {cfg.get('DATASIZE', '?')} warehouses, DRAM {cfg.get('PHYSGB', '?')} GB + remote "
                    f"{cfg.get('REMOTEGB', '?')} GB + SSD, {cfg.get('THREADS', '?')} threads, {cfg.get('RUNFOR', '?')} s per run, "
                    f"up to {n_runs} runs per policy (dots = single runs)")
@@ -398,13 +402,22 @@ def main():
               "Page swaps between tiers",
               "pages per second swapped between DRAM and remote memory (every page promoted pushes one out)",
               "swaps/s", os.path.join(results, plots_dir, "04_migrations.png"), config_line)
+    bar_chart(per_run(runs, lambda a: a.get("TX/s", 0) * 1000.0 / a["Promotions/s"] if a.get("Promotions/s", 0) > 0 else None),
+              "Transactions per 1000 page swaps",
+              "transactions completed for every 1000 pages swapped between DRAM and remote memory, higher is better",
+              "tx per 1000 swaps", os.path.join(results, plots_dir, "11_tx_per_swap.png"), config_line)
+    # 4 KB pages: 1 MB = 256 page reads. This is 1000 / (reads_KB_per_tx / 4), the inverse of chart 06.
+    bar_chart(per_run(runs, lambda a: a.get("TX/s", 0) * 1000.0 / (a["Read MB/s"] * 256) if a.get("Read MB/s", 0) > 0 else None),
+              "Transactions per 1000 SSD page reads",
+              "transactions completed for every 1000 pages read from SSD, higher is better",
+              "tx per 1000 reads", os.path.join(results, plots_dir, "10_tx_per_ssd_read.png"), config_line)
     over_time_chart(runs, os.path.join(results, plots_dir, "05_throughput_over_time.png"), config_line)
     reads_over_time_chart(runs, os.path.join(results, plots_dir, "08_reads_per_tx_over_time.png"), config_line)
     bar_chart(late_reads_per_tx(runs), "SSD reads per transaction, last third of the run",
               "KB read from SSD per transaction after the warm-up, lower is better",
               "KB/tx", os.path.join(results, plots_dir, "09_reads_per_tx_late.png"), config_line)
-    print("wrote", write_summary(runs, results, tag))
-    print("wrote", len(STATS) + 4, "plots to", os.path.join(results, plots_dir))
+    print("wrote", write_summary(runs, results, name))
+    print("wrote", len(STATS) + 6, "plots to", os.path.join(results, plots_dir))
 
 
 if __name__ == "__main__":
