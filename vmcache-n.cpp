@@ -2165,8 +2165,13 @@ struct BTree {
 };
 
 static unsigned btreeslotcounter = 0;
+static bool reuseDb = false;  // LOAD_DB=1: the trees already exist on the SSD, do not create roots
 
 BTree::BTree() : splitOrdered(false) {
+   if (reuseDb) {  // same construction order as the saving run => same slot ids; roots come from the meta page
+      slotId = btreeslotcounter++;
+      return;
+   }
    GuardX<MetaDataPage> page(metadataPageId);
    AllocGuard<BTreeNode> rootNode(true);
    slotId = btreeslotcounter++;
@@ -2677,6 +2682,39 @@ int main(int argc, char** argv) {
    // TPC-C
    Integer warehouseCount = n;
 
+   // SAVE_DB=1 / LOAD_DB=1 (TPC-C only, both default off): build the database once, reuse it.
+   //   SAVE_DB=1  at the end of the run, write every dirty page to BLOCK and the layout to BLOCK.meta
+   //   LOAD_DB=1  skip the load; restore the layout from BLOCK.meta (pages are read from BLOCK on demand)
+   // BLOCK.meta is deleted when a run starts and rewritten only when it ends cleanly, so a crashed
+   // run leaves no meta file and the next run must rebuild (run without LOAD_DB).
+   // The run itself modifies the database (new orders, payments), so a reused database drifts slightly.
+   const bool saveDb = envOr("SAVE_DB", 0);
+   const bool loadDb = envOr("LOAD_DB", 0);
+   const string metaPath = string(getenv("BLOCK") ? getenv("BLOCK") : "/tmp/bm") + ".meta";
+   unsigned savedSlots = 0;
+   if (saveDb || loadDb) {
+      if (bm.useExmap) { cerr << "SAVE_DB/LOAD_DB do not support EXMAP=1" << endl; exit(EXIT_FAILURE); }
+      if (isRndread) { cerr << "SAVE_DB/LOAD_DB support TPC-C only (RNDREAD=0)" << endl; exit(EXIT_FAILURE); }
+   }
+   if (loadDb) {
+      unsigned long mPageSize = 0, mAlloc = 0, mSlots = 0, mWarehouses = 0;
+      FILE* f = fopen(metaPath.c_str(), "r");
+      if (!f || fscanf(f, "%lu %lu %lu %lu", &mPageSize, &mAlloc, &mSlots, &mWarehouses) != 4) {
+         cerr << "LOAD_DB=1 but cannot read " << metaPath << " (no saved database, or the last run did not end cleanly): run once with SAVE_DB=1 and without LOAD_DB" << endl;
+         exit(EXIT_FAILURE);
+      }
+      fclose(f);
+      if (mPageSize != pageSize || mWarehouses != (unsigned long)warehouseCount || mAlloc >= bm.virtCount) {
+         cerr << "LOAD_DB=1 but " << metaPath << " does not match this run (pageSize " << mPageSize << ", DATASIZE " << mWarehouses << ", pages " << mAlloc << ", VIRTGB allows " << bm.virtCount << ")" << endl;
+         exit(EXIT_FAILURE);
+      }
+      bm.allocCount = mAlloc;
+      savedSlots = mSlots;
+      reuseDb = true;
+   }
+   if (saveDb || loadDb)
+      remove(metaPath.c_str());
+
    vmcacheAdapter<warehouse_t> warehouse;
    vmcacheAdapter<district_t> district;
    vmcacheAdapter<customer_t> customer;
@@ -2691,7 +2729,10 @@ int main(int argc, char** argv) {
 
    TPCCWorkload<vmcacheAdapter> tpcc(warehouse, district, customer, customerwdl, history, neworder, order, order_wdc, orderline, item, stock, true, warehouseCount, true);
 
-   {
+   if (loadDb) {
+      if (btreeslotcounter != savedSlots) { cerr << "LOAD_DB=1: " << btreeslotcounter << " trees now, " << savedSlots << " in the saved database" << endl; exit(EXIT_FAILURE); }
+      cerr << "LOAD_DB=1: reusing the saved database, skipping the load" << endl;
+   } else {
       tpcc.loadItem();
       tpcc.loadWarehouse();
 
@@ -2710,8 +2751,68 @@ int main(int argc, char** argv) {
    cerr << "space: " << (bm.allocCount.load()*pageSize)/(float)bm.gb << " GB " << endl;
    bm.activateWorkloadRatios();
 
+   // WARMUP=1 (TPC-C only, default off): before the measured run, fill DRAM and the remote tier to
+   // WARMUP_PCT percent (default 90) with random pages, so every policy starts from full pools and has
+   // to make eviction/demotion decisions during the run. Without it a run that reuses a saved database
+   // (LOAD_DB=1) starts with empty pools and never evicts anything in a short run.
+   // Pages are read straight into their tier (no per-page mbind/move_pages: those serialize on a kernel
+   // lock and would make this take hours) and registered with that tier's policy via onInsert, the same
+   // hook a page fault uses. Same page set for every policy (fixed seed). WARMUP_THREADS (default 64)
+   // = parallel readers. Counters are reset afterwards.
+   const bool warmup = envOr("WARMUP", 0);
+   if (warmup) {
+      u64 total = bm.allocCount.load();
+      double pct = envOr("WARMUP_PCT", 90) / 100.0;
+      u64 dramTarget = bm.dramPool->maxCount * pct;
+      u64 remoteTarget = bm.remotePool ? bm.remotePool->maxCount * pct : 0;
+      if (dramTarget + remoteTarget > total) { dramTarget = total / 2; remoteTarget = bm.remotePool ? total - dramTarget : 0; }
+      vector<PID> order(total);
+      std::iota(order.begin(), order.end(), 0);
+      std::shuffle(order.begin(), order.end(), std::mt19937_64(42));
+      unsigned wthreads = envOr("WARMUP_THREADS", 64);
+      if (wthreads > maxWorkerThreads) wthreads = maxWorkerThreads;
+      cerr << "WARMUP=1: loading " << remoteTarget << " pages into the remote tier and " << dramTarget << " into DRAM ("
+           << ((remoteTarget + dramTarget) * pageSize) / (float)bm.gb << " GB) with " << wthreads << " threads" << endl;
+      auto warmStart = chrono::steady_clock::now();
+      atomic<u64> loaded(0);
+      u64 grand = remoteTarget + dramTarget;
+      auto warmTier = [&](u64 from, u64 to, BufferPool* pool, u64 tier) {
+         parallel_for(from, to, wthreads, [&](uint64_t worker, uint64_t begin, uint64_t end) {
+            unsigned long nodemask = 1UL << pool->nodeId;
+            set_mempolicy(MPOL_BIND, &nodemask, 8 * sizeof(nodemask));  // this thread's pages are allocated on the tier's node
+            for (u64 i = begin; i < end; i++) {
+               PID pid = order[i];
+               PageState& ps = bm.getPageState(pid);
+               u64 v = ps.stateAndVersion.load();
+               if (PageState::getState(v) != PageState::Evicted || !ps.tryLockX(v)) continue;
+               pool->usedCount++;
+               bm.readPage(pid);
+               u64 v2 = ps.stateAndVersion.load();
+               ps.stateAndVersion.store(PageState::withTier(v2, tier), std::memory_order_relaxed);
+               pool->policy->onInsert(pid);
+               ps.unlockX();
+               u64 t = ++loaded;
+               if (worker == 0 && t % (1ull << 20) < wthreads)
+                  cerr << "WARMUP: " << t << "/" << grand << " pages, " << chrono::duration<double>(chrono::steady_clock::now() - warmStart).count() << " s" << endl;
+            }
+         });
+      };
+      if (bm.remotePool) warmTier(0, remoteTarget, bm.remotePool, PageState::TIER_REMOTE);
+      warmTier(remoteTarget, remoteTarget + dramTarget, bm.dramPool, PageState::TIER_DRAM);
+      cerr << "WARMUP: done in " << chrono::duration<double>(chrono::steady_clock::now() - warmStart).count() << " s, DRAM "
+           << (100.0 * bm.dramPool->usedCount.load() / bm.dramPool->maxCount) << "%, remote "
+           << (bm.remotePool ? 100.0 * bm.remotePool->usedCount.load() / bm.remotePool->maxCount : 0.0) << "%" << endl;
+   }
+
    bm.readCount = 0;
    bm.writeCount = 0;
+   if (warmup) {  // the measured run should not see the warm-up's migrations
+      bm.promotions = 0;
+      bm.demotions = 0;
+      bm.evictionsToSSD = 0;
+      bm.promotionBatches = 0;
+      bm.demotionBatches = 0;
+   }
    thread statThread(statFn);
 
    parallel_for(0, nthreads, nthreads, [&](uint64_t worker, uint64_t begin, uint64_t end) {
@@ -2737,6 +2838,37 @@ int main(int argc, char** argv) {
 
    statThread.join();
    cerr << "space: " << (bm.allocCount.load()*pageSize)/(float)bm.gb << " GB " << endl;
+
+   if (saveDb) {
+      // Workers are stopped, so nothing is latched: write back every resident dirty page.
+      u64 total = bm.allocCount.load();
+      u64 flushed = 0;
+      // Single thread on purpose: with 10s of GB of per-page mbind policies the process has so many
+      // memory mappings that creating a new thread (a stack mmap) fails with EAGAIN.
+      {
+         u64 maps = 0;
+         if (FILE* mf = fopen("/proc/self/maps", "r")) { for (int ch; (ch = fgetc(mf)) != EOF; ) maps += (ch == '\n'); fclose(mf); }
+         cerr << "SAVE_DB: flushing, process has " << maps << " memory mappings (limit " << "vm.max_map_count)" << endl;
+      }
+      for (u64 pid = 0; pid < total; pid++) {
+         if (PageState::getState(bm.getPageState(pid).stateAndVersion.load()) == PageState::Evicted) continue;
+         if (!bm.virtMem[pid].dirty) continue;
+         bm.virtMem[pid].dirty = false;  // before the write, like writePages: the on-disk image says "clean"
+         if (pwrite(bm.blockfd, &bm.virtMem[pid], pageSize, pid * pageSize) != (ssize_t)pageSize) {
+            cerr << "SAVE_DB: pwrite failed for page " << pid << " errno " << errno << endl;
+            exit(EXIT_FAILURE);
+         }
+         flushed++;
+      }
+      fsync(bm.blockfd);
+      string tmp = metaPath + ".tmp";
+      FILE* f = fopen(tmp.c_str(), "w");
+      if (!f) { cerr << "SAVE_DB: cannot write " << tmp << endl; exit(EXIT_FAILURE); }
+      fprintf(f, "%lu %lu %lu %lu\n", (unsigned long)pageSize, (unsigned long)total, (unsigned long)btreeslotcounter, (unsigned long)warehouseCount);
+      fclose(f);
+      rename(tmp.c_str(), metaPath.c_str());
+      cerr << "SAVE_DB: wrote " << flushed << " dirty pages and " << metaPath << endl;
+   }
 
    return 0;
 }
