@@ -14,13 +14,15 @@
 # Prerequisites: 2 NUMA nodes, BLOCK device, passwordless sudo, and a kernel
 # providing the move_pages2 syscall (462) for NUMA_MIGRATE_METHOD=3.
 #
-# Usage:  ./repro_fig1.sh
-#         BLOCK=/dev/nvme1n1 ./repro_fig1.sh      # override the device
+# Usage:  BLOCK=/path/to/file-or-spare-device ./repro_fig1.sh   (BLOCK is required and is overwritten)
+#         BLOCK=/tmp/bm ./repro_fig1.sh            # a regular file is the safe choice
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export BLOCK=${BLOCK:-/dev/nvme0n1}
+# BLOCK has no default: it is overwritten (see check_block.sh, which refuses an unset or mounted BLOCK).
+source "$(dirname "${BASH_SOURCE[0]}")/check_block.sh"
+export BLOCK
 export VIRTGB=${VIRTGB:-894}
 export EXMAP=${EXMAP:-0}
 export DRAM_NODE=${DRAM_NODE:-0}

@@ -99,6 +99,22 @@ pages back, and demotes or evicts. One policy instance per tier, chosen with
 `page_replacement/policy.hpp`. `vmcache-leis.cpp` and `vmcache-n-memtrk.cpp`
 do not use it.
 
+Names: `clock random lru leanevict lru2 arc cflru lruwsr hyperbolic watt`.
+Compare them on TPC-C in 3-tier (runs each policy `RUNS` times, then plots
+throughput, SSD reads/writes, migrations, throughput over time, reads/writes
+per transaction): `./policy_compare/run_policy_compare.sh`. Results land in
+`policy_compare/results/<timestamp>/` (logs, `summary.csv`, `plots/`); settings
+are environment overrides, listed at the top of the script. It uses a regular
+`BLOCK` file (default `/tmp/bm`) and refuses block devices.
+
+`BLOCK` is **overwritten** by the binaries (pages are written from byte 0). The
+sweep and repro scripts have no default for it: `check_block.sh` (sourced by
+each) refuses an unset `BLOCK` and any block device that is mounted or has a
+mounted partition (`ALLOW_MOUNTED_BLOCK=1` overrides). They used to default to
+`/dev/nvme0n1`, which on `dbserver2` is the system disk (`/boot`, `/boot/efi`,
+and the LVM volume holding `/`). Use a regular file (`truncate -s 20G /tmp/bm`)
+or a spare device.
+
 ## Gotchas
 
 - **`Marked` is CLOCK's private reference bit.** Only `ClockPolicy` sets it

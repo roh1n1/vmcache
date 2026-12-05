@@ -53,7 +53,9 @@ SWEEP_RNDREAD=(${RNDREAD_LIST:-1})
 # ── Fixed for the whole sweep (override from the environment) ──────────
 
 # Raw block device backing the buffer pool. NOTE: it is written to.
-export BLOCK=${BLOCK:-/dev/nvme0n1}
+# BLOCK has no default: it is overwritten (see check_block.sh, which refuses an unset or mounted BLOCK).
+source "$(dirname "${BASH_SOURCE[0]}")/check_block.sh"
+export BLOCK
 # Use the exmap kernel module instead of plain mmap (needs the module).
 export EXMAP=${EXMAP:-0}
 
