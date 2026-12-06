@@ -143,6 +143,25 @@ or a spare device.
   `make_comparison_pdf.py` puts two sweeps' charts side by side in a PDF.
   Charts `10_tx_per_ssd_read` and `11_tx_per_swap` are in each `plots_*` folder.
 
+### Validation (`policy_compare/validate/`)
+
+Four tools, from cheapest to slowest. All small TPC-C (12 warehouses, about 2.2 GB) except the first.
+- `report.py --sweep <results folder>`: offline checks of a finished sweep (exit codes, line counts,
+  pools never over capacity, counters add up). Seconds, no runs.
+- `run_policy_tests.sh`: each policy is fed a fixed access sequence and its victims are compared with
+  the answer worked out by hand (LRU, LRU-WSR, CFLRU, ARC, LRU-2, CLOCK exactly; all ten policies on
+  basic properties). About 1 minute.
+- `run_validation.sh`: the program's SSD-read counter vs `/proc/PID/io`, more cache means fewer reads,
+  run-to-run noise (about 2% on identical runs), database growth (about 1 KB per transaction). About
+  16 minutes.
+- `run_page_check.sh` (`VERIFY=1` in `vmcache-n`, needs `RUNFOR=1`): checksums every page, reads all of
+  them again in random order with every third page dirtied unchanged, and compares. Shows that
+  eviction, demotion, promotion and write-back never change a page. About 13 minutes per 2-tier
+  configuration, about 35 for 3-tier with LRU (page loads are slow: see Gotchas).
+
+Not covered: exact victim order of `random`, `leanevict`, `hyperbolic` and `watt` (only basic
+properties), page checks for the other policies and at 185 GB, and TPC-C's own consistency rules.
+
 ## Gotchas
 
 - **`Marked` is CLOCK's private reference bit.** Only `ClockPolicy` sets it
