@@ -2751,6 +2751,64 @@ int main(int argc, char** argv) {
    cerr << "space: " << (bm.allocCount.load()*pageSize)/(float)bm.gb << " GB " << endl;
    bm.activateWorkloadRatios();
 
+   // VERIFY=1 (TPC-C only, default off): check that moving pages between tiers and the SSD never changes
+   // their contents. Pass 0 records a checksum of every page. Pass 1 reads every page again in random
+   // order and also marks every third page dirty WITHOUT changing it, so those pages are written back
+   // and re-read; pass 2 reads everything once more in another order. Every pass is compared with pass 0.
+   // With pools smaller than the database this forces evictions, demotions and promotions through the
+   // normal fault path (slow: about 1000 pages per second). The dirty flag (byte 0) is not checksummed.
+   // Run with RUNFOR=1: the verification runs first, then a normal 1-second run and the usual SAVE_DB.
+   bool verifyFailed = false;
+   if (envOr("VERIFY", 0)) {
+      u64 total = bm.allocCount.load();
+      vector<u64> base(total, 0);
+      auto checksum = [&](PID pid) {
+         const u8* p = reinterpret_cast<const u8*>(&bm.virtMem[pid]);
+         u64 h = 1469598103934665603ull;   // FNV-1a over bytes 1..pageSize-1
+         for (u64 i = 1; i < pageSize; i++) { h ^= p[i]; h *= 1099511628211ull; }
+         return h;
+      };
+      auto pass = [&](int number, const vector<PID>& order, bool touchDirty) {
+         atomic<u64> done(0), bad(0), firstBad(~0ull);
+         auto start = chrono::steady_clock::now();
+         parallel_for(0, order.size(), nthreads, [&](uint64_t worker, uint64_t begin, uint64_t end) {
+            workerThreadId = worker;
+            for (u64 i = begin; i < end; i++) {
+               PID pid = order[i];
+               u64 h;
+               if (touchDirty && pid % 3 == 0) {
+                  bm.fixX(pid);
+                  h = checksum(pid);
+                  bm.virtMem[pid].dirty = true;   // looks modified to the buffer manager, contents unchanged
+                  bm.unfixX(pid);
+               } else {
+                  bm.fixS(pid);
+                  h = checksum(pid);
+                  bm.unfixS(pid);
+               }
+               if (number == 0) base[pid] = h;
+               else if (h != base[pid]) { bad++; u64 e = ~0ull; firstBad.compare_exchange_strong(e, pid); }
+               u64 d = ++done;
+               if (worker == 0 && d % 50000 < nthreads)
+                  cerr << "VERIFY pass " << number << ": " << d << "/" << order.size() << " pages, "
+                       << chrono::duration<double>(chrono::steady_clock::now() - start).count() << " s" << endl;
+            }
+         });
+         cerr << "VERIFY pass " << number << ": " << bad.load() << " of " << order.size() << " pages changed"
+              << (bad ? " (first: page " + std::to_string(firstBad.load()) + ")" : "") << ", "
+              << chrono::duration<double>(chrono::steady_clock::now() - start).count() << " s" << endl;
+         if (bad) verifyFailed = true;
+      };
+      vector<PID> order(total);
+      std::iota(order.begin(), order.end(), 0);
+      pass(0, order, false);
+      std::shuffle(order.begin(), order.end(), std::mt19937_64(1));
+      pass(1, order, true);
+      std::shuffle(order.begin(), order.end(), std::mt19937_64(2));
+      pass(2, order, false);
+      cerr << (verifyFailed ? "VERIFY: FAILED, some pages changed" : "VERIFY: OK, no page changed") << endl;
+   }
+
    // WARMUP=1 (TPC-C only, default off): before the measured run, fill DRAM and the remote tier to
    // WARMUP_PCT percent (default 90) with random pages, so every policy starts from full pools and has
    // to make eviction/demotion decisions during the run. Without it a run that reuses a saved database
@@ -2870,5 +2928,5 @@ int main(int argc, char** argv) {
       cerr << "SAVE_DB: wrote " << flushed << " dirty pages and " << metaPath << endl;
    }
 
-   return 0;
+   return verifyFailed ? 3 : 0;
 }
