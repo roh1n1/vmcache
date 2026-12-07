@@ -135,6 +135,8 @@ STATS = [  # file, title, subtitle, axis label, extractor
     ("03_ssd_write", "SSD writes", "MB/s written to SSD, lower means fewer write-backs", "MB/s", lambda a: a.get("Write MB/s")),
     ("06_reads_per_tx", "SSD reads per transaction", "KB read from SSD per transaction, lower is better", "KB/tx", lambda a: kb_per_tx(a, "Read MB/s")),
     ("07_writes_per_tx", "SSD writes per transaction", "KB written to SSD per transaction, lower is better", "KB/tx", lambda a: kb_per_tx(a, "Write MB/s")),
+    ("12_remote_reads", "Remote-memory reads", "page reads served from remote memory per second (empty for logs made before these counters existed)", "reads/s", lambda a: a.get("Remote Reads/s")),
+    ("13_remote_writes", "Remote-memory writes", "page writes served from remote memory per second (empty for logs made before these counters existed)", "writes/s", lambda a: a.get("Remote Writes/s")),
 ]
 
 

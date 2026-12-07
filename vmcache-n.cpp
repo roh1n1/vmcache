@@ -59,6 +59,15 @@ struct alignas(4096) Page {
 
 static const int16_t maxWorkerThreads = 128;
 
+// Page accesses by where the page was found: DRAM, remote memory, or not resident (fetched from the SSD).
+// Read = GuardO/GuardS/fixS, write = GuardX/fixX (an access that is retried after an optimistic-lock restart
+// is counted again). A promoted page counts as the tier it was found in. Each thread increments only its
+// own slot (no atomics, no sharing, so the hot path pays almost nothing); the stats thread sums them.
+enum { ACC_DRAM = 0, ACC_REMOTE = 1, ACC_SSD = 2 };
+struct alignas(64) AccessCounters { u64 n[2][3]; };   // [0 = read, 1 = write][where]
+static AccessCounters accessCounters[maxWorkerThreads];
+static inline void countAccess(bool isWrite, int where) { accessCounters[workerThreadId].n[isWrite][where]++; }
+
 #define die(msg) do { perror(msg); exit(EXIT_FAILURE); } while(0)
 
 uint64_t rdtsc() {
@@ -577,12 +586,14 @@ struct GuardO {
    void init() {
       assert(pid != moved);
       PageState& ps = bm.getPageState(pid);
+      int where = -1;   // where the page was found the first time we looked
       for (u64 repeatCounter=0; ; repeatCounter++) {
          u64 v = ps.stateAndVersion.load();
          switch (PageState::getState(v)) {
             case PageState::Marked: {
                u64 newV = PageState::sameVersion(v, PageState::Unlocked);
                if (ps.stateAndVersion.compare_exchange_weak(v, newV)) {
+                  countAccess(false, where >= 0 ? where : (int)PageState::getTier(v));
                   version = newV;
                   return;
                }
@@ -594,9 +605,11 @@ struct GuardO {
                if (ps.tryLockX(v)) {
                   bm.handleFault(pid);
                   bm.unfixX(pid);
+                  if (where < 0) where = ACC_SSD;
                }
                break;
             default:
+               if (where < 0) where = (int)PageState::getTier(v);
                // Inline REMOTE→DRAM promotion on read (mirrors fixS promotion logic)
                if (bm.remotePool && PageState::getTier(v) == PageState::TIER_REMOTE) {
                   u64 state = PageState::getState(v);
@@ -625,6 +638,7 @@ struct GuardO {
                      // tryLockX failed: best-effort, fall through to read from REMOTE
                   }
                }
+               countAccess(false, where);
                version = v;
                if (bm.trackAccess)
                   bm.notifyAccess(pid, false);
@@ -716,6 +730,7 @@ struct GuardX {
                pid = other.pid;
                ptr = other.ptr;
                ptr->dirty = true;
+               countAccess(true, (int)PageState::getTier(stateAndVersion));
                if (bm.trackAccess)
                   bm.notifyAccess(pid, true);
                other.pid = moved;
@@ -1121,12 +1136,14 @@ Page* BufferManager::fixX(PID pid) {
          case PageState::Evicted: {
             if (ps.tryLockX(stateAndVersion)) {
                handleFault(pid);
+               countAccess(true, ACC_SSD);
                return virtMem + pid;
             }
             break;
          }
          case PageState::Marked: case PageState::Unlocked: {
             if (ps.tryLockX(stateAndVersion)) {
+               countAccess(true, (int)PageState::getTier(stateAndVersion));
                // Inline batched promotion from REMOTE to DRAM on write
                if (remotePool && PageState::getTier(stateAndVersion) == PageState::TIER_REMOTE) {
                   if (shouldUseTier(dramWriteRatio)) {
@@ -1179,6 +1196,7 @@ Page* BufferManager::fixX(PID pid) {
 
 Page* BufferManager::fixS(PID pid) {
    PageState& ps = getPageState(pid);
+   int where = -1;   // where the page was found the first time we looked
    for (u64 repeatCounter=0; ; repeatCounter++) {
       u64 stateAndVersion = ps.stateAndVersion;
       switch (PageState::getState(stateAndVersion)) {
@@ -1188,10 +1206,12 @@ Page* BufferManager::fixS(PID pid) {
             if (ps.tryLockX(stateAndVersion)) {
                handleFault(pid);
                ps.unlockX();
+               if (where < 0) where = ACC_SSD;
             }
             break;
          }
          default: {
+            if (where < 0) where = (int)PageState::getTier(stateAndVersion);
             // Inline batched promotion from REMOTE to DRAM on read
             if (remotePool && PageState::getTier(stateAndVersion) == PageState::TIER_REMOTE) {
                u64 state = PageState::getState(stateAndVersion);
@@ -1236,6 +1256,7 @@ Page* BufferManager::fixS(PID pid) {
 
             // Acquire shared lock
             if (ps.tryLockS(stateAndVersion)) {
+               countAccess(false, where);
                if (trackAccess)
                   notifyAccess(pid, false);
                return virtMem + pid;
@@ -2468,7 +2489,20 @@ int main(int argc, char** argv) {
       cout << "ts,tx,rmb,wmb,system,threads,datasize,workload,batch,"
            << "dram_occupancy,remote_occupancy,"
            << "promotions,demotions,evictions,avg_promote_batch,avg_demote_batch,"
-           << "lat_min,lat_max,lat_p95" << endl;
+           << "lat_min,lat_max,lat_p95,"
+           << "dram_reads,dram_writes,remote_reads,remote_writes,ssd_miss_reads,ssd_miss_writes" << endl;
+
+      // Page accesses by tier (see AccessCounters): per-second deltas of the per-thread sums.
+      auto sumAccess = [&](u64 out[2][3]) {
+         for (int w = 0; w < 2; w++)
+            for (int k = 0; k < 3; k++) {
+               u64 t = 0;
+               for (int th = 0; th < maxWorkerThreads; th++) t += accessCounters[th].n[w][k];
+               out[w][k] = t;
+            }
+      };
+      u64 prevAcc[2][3], totalAcc[2][3] = {{0, 0, 0}, {0, 0, 0}};
+      sumAccess(prevAcc);   // start counting now: not the load or the warm-up
 
       // Aggregation variables
       u64 total_tx = 0;
@@ -2491,6 +2525,15 @@ int main(int argc, char** argv) {
          u64 evicts = bm.evictionsToSSD.exchange(0);
          u64 prom_batches = bm.promotionBatches.exchange(0);
          u64 demo_batches = bm.demotionBatches.exchange(0);
+
+         u64 curAcc[2][3], dAcc[2][3];
+         sumAccess(curAcc);
+         for (int w = 0; w < 2; w++)
+            for (int k = 0; k < 3; k++) {
+               dAcc[w][k] = curAcc[w][k] - prevAcc[w][k];
+               prevAcc[w][k] = curAcc[w][k];
+               totalAcc[w][k] += dAcc[w][k];
+            }
 
          double dram_occupancy = 100.0 * bm.dramPool->usedCount.load() / bm.dramPool->maxCount;
          double remote_occupancy = bm.remotePool ? 100.0 * bm.remotePool->usedCount.load() / bm.remotePool->maxCount : 0.0;
@@ -2522,7 +2565,10 @@ int main(int argc, char** argv) {
               << proms << "," << demos << "," << evicts << ","
               << avg_prom_batch << "," << avg_demo_batch << ","
               << (merged.count > 0 ? merged.minLat : 0) << ","
-              << merged.maxLat << "," << merged.percentile(0.95) << endl;
+              << merged.maxLat << "," << merged.percentile(0.95) << ","
+              << dAcc[0][ACC_DRAM] << "," << dAcc[1][ACC_DRAM] << ","
+              << dAcc[0][ACC_REMOTE] << "," << dAcc[1][ACC_REMOTE] << ","
+              << dAcc[0][ACC_SSD] << "," << dAcc[1][ACC_SSD] << endl;
       }
       keepRunning = false;
 
@@ -2536,6 +2582,12 @@ int main(int argc, char** argv) {
       cout << "Avg Evictions/s: " << (total_evicts / runForSec) << endl;
       cout << "Avg Promote Batch Size: " << (total_prom_batches > 0 ? (double)total_proms / total_prom_batches : 0.0) << endl;
       cout << "Avg Demote Batch Size: " << (total_demo_batches > 0 ? (double)total_demos / total_demo_batches : 0.0) << endl;
+      cout << "Avg DRAM Reads/s: " << (totalAcc[0][ACC_DRAM] / runForSec) << endl;
+      cout << "Avg DRAM Writes/s: " << (totalAcc[1][ACC_DRAM] / runForSec) << endl;
+      cout << "Avg Remote Reads/s: " << (totalAcc[0][ACC_REMOTE] / runForSec) << endl;
+      cout << "Avg Remote Writes/s: " << (totalAcc[1][ACC_REMOTE] / runForSec) << endl;
+      cout << "Avg SSD Miss Reads/s: " << (totalAcc[0][ACC_SSD] / runForSec) << endl;
+      cout << "Avg SSD Miss Writes/s: " << (totalAcc[1][ACC_SSD] / runForSec) << endl;
       cout << "Total TX: " << total_tx << endl;
       cout << "Lat Min (cycles): " << (globalLatency.count > 0 ? globalLatency.minLat : 0) << endl;
       cout << "Lat Max (cycles): " << globalLatency.maxLat << endl;
