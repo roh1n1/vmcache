@@ -32,8 +32,9 @@ if pgrep -x vmcache-n > /dev/null; then echo "another vmcache-n is running; only
 if [ -b "$BLOCK" ]; then echo "BLOCK=$BLOCK is a block device; use a regular file" >&2; exit 1; fi
 dir=$(dirname "$BLOCK")
 avail_gb() { df -BG --output=avail "$dir" | tail -1 | tr -dc '0-9'; }
-if [ ! -f "$BLOCK.meta" ] && [ "$(avail_gb)" -lt 195 ]; then
-   echo "only $(avail_gb) GB free in $dir; building the database needs about 195 GB" >&2; exit 1
+MIN_FREE_GB=${MIN_FREE_GB:-195}   # the database is about 185 GB; 195 leaves a margin on the shared disk
+if [ ! -f "$BLOCK.meta" ] && [ "$(avail_gb)" -lt "$MIN_FREE_GB" ]; then
+   echo "only $(avail_gb) GB free in $dir; building the database needs about 185 GB (MIN_FREE_GB=$MIN_FREE_GB; lower it only if you accept a smaller margin)" >&2; exit 1
 fi
 mkdir -p "$OUT"
 cleanup() {
