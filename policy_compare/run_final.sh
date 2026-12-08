@@ -55,12 +55,21 @@ tail -n +2 "$BEST" | while IFS=, read -r pol batch rest; do
    if [ -n "${POLICIES:-}" ] && ! echo " $POLICIES " | grep -q " $pol "; then continue; fi
    if [ "$(avail_gb)" -lt 2 ]; then echo "less than 2 GB free in $dir: stopping" >&2; exit 1; fi
    if [ ! -f "$BLOCK.meta" ]; then echo "no saved database (the last run crashed?): rebuild with tune_batch.sh's build step" >&2; exit 1; fi
+   cp -f "$BLOCK.meta" "$BLOCK.meta.keep"   # backup: a crashed run deletes bm.meta; see the failure message below
    echo "$(date +%m-%d\ %H:%M) $pol at batch $batch for $RUNFOR s"
    env REUSE_DB=1 HAVE_DB=1 WARMUP=0 PROMOTE_BATCH="$batch" POLICIES="$pol" RUNS=1 RUNFOR="$RUNFOR" \
        RUN_TIMEOUT=$((RUNFOR + 3600)) PHYSGB="$PHYSGB" REMOTEGB="$REMOTEGB" VIRTGB=256 DATASIZE="$DATASIZE" THREADS=8 BLOCK="$BLOCK" \
        ./policy_compare/run_policy_compare.sh > "$OUT/${pol}.log" 2>&1
    folder=$(awk '/^Writing to/{print $3; exit}' "$OUT/${pol}.log")
    echo "$pol,$batch,$folder" >> "$OUT/final_folders.csv"
+   if [ ! -f "$BLOCK.meta" ]; then   # a finished run saves bm.meta; a crashed one does not
+      log="$folder/logs/${pol}_run1.log"
+      last=$(grep '^[0-9]' "$log" 2>/dev/null | tail -n 1)
+      echo "FAILED: $pol crashed (no saved database). Last log line: ts=$(echo "$last" | cut -d, -f1) evictions=$(echo "$last" | cut -d, -f14) ssd_write_mb=$(echo "$last" | cut -d, -f4)" >&2
+      echo "If evictions=0 and ssd_write_mb=0 the database file was never written: restore it with" >&2
+      echo "  cp $BLOCK.meta.keep $BLOCK.meta     (otherwise rebuild: delete $BLOCK and $BLOCK.meta)" >&2
+      exit 1
+   fi
 done
 
 echo "done. merge the per-policy folders for plotting, e.g.:"
