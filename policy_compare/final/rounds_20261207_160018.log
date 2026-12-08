@@ -1,0 +1,11 @@
+12-07 18:00 round 1: deleting the old database, then rebuilding it; policies: lru leanevict
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+12-07 19:29 lru at batch 1 for 7200 s
+no saved database (the last run crashed?): rebuild with tune_batch.sh's build step
+done. merge the per-policy folders for plotting, e.g.:
+  ./policy_compare/merge_results.sh final_20261207_180142 $(cut -d, -f3 policy_compare/final/20261207_180142/final_folders.csv | xargs -n1 basename | tr '\n' ' ')
+database kept at /ssd_root/pillai37/bm
+12-07 20:47 round 1 finished (exit 0)
+12-07 20:47 round 2: deleting the old database, then rebuilding it; policies: lru2 arc
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+database kept at /ssd_root/pillai37/bm

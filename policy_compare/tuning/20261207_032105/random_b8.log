@@ -1,0 +1,7 @@
+Writing to policy_compare/results/20261207_053930
+disk quota (space, quota, limit):                  24396M  30720M    500G           18470       0       0        
+[1/1] random (run 1 of 1)
+Plotting...
+wrote policy_compare/results/20261207_053930/summary_round1_300s.csv
+wrote 13 plots to policy_compare/results/20261207_053930/plots_round1_300s
+Done: charts are in policy_compare/results/20261207_053930/plots_round*_300s/, tables in policy_compare/results/20261207_053930/summary_round*_300s.csv

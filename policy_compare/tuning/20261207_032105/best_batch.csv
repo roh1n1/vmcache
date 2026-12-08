@@ -1,0 +1,11 @@
+policy,batch,tx_per_s,ssd_kb_per_tx
+clock,4,58.4,76.34
+random,1,60.4,74.28
+lru,1,64.0,70.07
+leanevict,2,65.4,66.45
+lru2,1,66.7,65.84
+arc,1,70.5,63.41
+cflru,1,69.0,64.03
+lruwsr,1,68.5,64.25
+hyperbolic,1,70.8,62.99
+watt,1,70.9,63.16

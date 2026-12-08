@@ -1,0 +1,15 @@
+date: 2026-12-08T07:55:55+00:00
+commit: f681e25
+best batches: policy_compare/tuning/20261207_032105/best_batch.csv
+policy,batch,tx_per_s,ssd_kb_per_tx
+clock,4,58.4,76.34
+random,1,60.4,74.28
+lru,1,64.0,70.07
+leanevict,2,65.4,66.45
+lru2,1,66.7,65.84
+arc,1,70.5,63.41
+cflru,1,69.0,64.03
+lruwsr,1,68.5,64.25
+hyperbolic,1,70.8,62.99
+watt,1,70.9,63.16
+RUNFOR=7200 PHYSGB=12 REMOTEGB=12 DATASIZE=1024 BLOCK=/ssd_root/pillai37/bm WARMUP=0
