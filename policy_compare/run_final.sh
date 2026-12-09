@@ -51,7 +51,7 @@ if [ ! -f "$BLOCK.meta" ]; then
    if [ ! -f "$BLOCK.meta" ]; then echo "database build failed, see $OUT/build.log" >&2; exit 1; fi
 fi
 
-tail -n +2 "$BEST" | while IFS=, read -r pol batch rest; do
+while IFS=, read -r pol batch rest; do
    if [ -n "${POLICIES:-}" ] && ! echo " $POLICIES " | grep -q " $pol "; then continue; fi
    if [ "$(avail_gb)" -lt 2 ]; then echo "less than 2 GB free in $dir: stopping" >&2; exit 1; fi
    if [ ! -f "$BLOCK.meta" ]; then echo "no saved database (the last run crashed?): rebuild with tune_batch.sh's build step" >&2; exit 1; fi
@@ -70,7 +70,7 @@ tail -n +2 "$BEST" | while IFS=, read -r pol batch rest; do
       echo "  cp $BLOCK.meta.keep $BLOCK.meta     (otherwise rebuild: delete $BLOCK and $BLOCK.meta)" >&2
       exit 1
    fi
-done
+done < <(tail -n +2 "$BEST")   # not a pipe: the exit 1 on a crash must end the script, not a subshell
 
 echo "done. merge the per-policy folders for plotting, e.g.:"
 echo "  ./policy_compare/merge_results.sh final_$(basename "$OUT") \$(cut -d, -f3 $OUT/final_folders.csv | xargs -n1 basename | tr '\\n' ' ')"

@@ -52,7 +52,10 @@ struct ArcPolicy : ReplacementPolicy {
    std::list<PID> lists[4];
    std::unordered_map<PID, Loc> where;
 
-   explicit ArcPolicy(u64 capacity) : c(capacity) {}
+   // Reserve the hash table for its maximum size (T1+T2+B1+B2 <= 2c) once, so it never rehashes:
+   // a rehash asks for a new large array, which needs a new memory mapping, and the process sits at
+   // the vm.max_map_count limit during runs (std::bad_alloc). Does not change any decision.
+   explicit ArcPolicy(u64 capacity) : c(capacity) { where.reserve(2 * capacity + 1024); }
 
    const char* name() const override { return "arc"; }
 
