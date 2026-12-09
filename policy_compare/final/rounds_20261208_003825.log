@@ -32,3 +32,22 @@ database kept at /ssd_root/pillai37/bm
 12-08 14:00 round 5: deleting the old database, then rebuilding it; policies: lruwsr
 building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
 12-08 15:37 lruwsr at batch 1 for 7200 s
+done. merge the per-policy folders for plotting, e.g.:
+  ./policy_compare/merge_results.sh final_20261208_140129 $(cut -d, -f3 policy_compare/final/20261208_140129/final_folders.csv | xargs -n1 basename | tr '\n' ' ')
+database kept at /ssd_root/pillai37/bm
+12-08 17:40 round 5 finished (exit 0)
+12-08 17:40 round 6: deleting the old database, then rebuilding it; policies: hyperbolic
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+12-08 19:19 hyperbolic at batch 1 for 7200 s
+done. merge the per-policy folders for plotting, e.g.:
+  ./policy_compare/merge_results.sh final_20261208_174210 $(cut -d, -f3 policy_compare/final/20261208_174210/final_folders.csv | xargs -n1 basename | tr '\n' ' ')
+database kept at /ssd_root/pillai37/bm
+12-08 21:21 round 6 finished (exit 0)
+12-08 21:21 round 7: deleting the old database, then rebuilding it; policies: watt
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+12-08 22:57 watt at batch 1 for 7200 s
+done. merge the per-policy folders for plotting, e.g.:
+  ./policy_compare/merge_results.sh final_20261208_212309 $(cut -d, -f3 policy_compare/final/20261208_212309/final_folders.csv | xargs -n1 basename | tr '\n' ' ')
+database kept at /ssd_root/pillai37/bm
+12-09 01:00 round 7 finished (exit 0)
+12-09 01:00 all rounds done

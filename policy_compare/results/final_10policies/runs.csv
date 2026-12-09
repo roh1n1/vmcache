@@ -1,0 +1,10 @@
+clock,1,0
+random,1,0
+lru,1,0
+leanevict,1,0
+lru2,1,0
+cflru,1,0
+lruwsr,1,0
+hyperbolic,1,0
+watt,1,0
+arc,1,0

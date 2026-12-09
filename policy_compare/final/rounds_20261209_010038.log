@@ -1,0 +1,11 @@
+12-09 01:00 round 1: deleting the old database, then rebuilding it; policies: arc
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+12-09 02:31 arc at batch 1 for 7200 s
+FAILED: arc crashed (no saved database). Last log line: ts=3311 evictions=0 ssd_write_mb=0
+If evictions=0 and ssd_write_mb=0 the database file was never written: restore it with
+  cp /ssd_root/pillai37/bm.meta.keep /ssd_root/pillai37/bm.meta     (otherwise rebuild: delete /ssd_root/pillai37/bm and /ssd_root/pillai37/bm.meta)
+done. merge the per-policy folders for plotting, e.g.:
+  ./policy_compare/merge_results.sh final_20261209_010148 $(cut -d, -f3 policy_compare/final/20261209_010148/final_folders.csv | xargs -n1 basename | tr '\n' ' ')
+database kept at /ssd_root/pillai37/bm
+12-09 03:26 round 1 finished (exit 0)
+12-09 03:26 all rounds done

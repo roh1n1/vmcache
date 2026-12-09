@@ -1,0 +1,21 @@
+merged: final_9policies 20261209_132025
+date:     2026-12-09T13:20:25+00:00
+host:     dbserver2
+commit:   395ca70 (+ uncommitted changes)
+workload: TPC-C (RNDREAD=0)
+POLICIES=arc
+RUNS=1
+PHYSGB=12
+REMOTEGB=12
+VIRTGB=256
+DATASIZE=1024
+THREADS=8
+RUNFOR=7200
+NUMA_MIGRATE_METHOD=2
+BLOCK=/ssd_root/pillai37/bm
+REUSE_DB=1
+HAVE_DB=1
+WARMUP=0
+BIN=./vmcache-n
+clock log cut to its first 7200 s in this merged copy (source 20261207_125208 unchanged); Avg lines recomputed except batch sizes and latencies.
+arc ran with MALLOC_ARENA_MAX=1 and arc.hpp where.reserve(2c+1024), restored database (bm.meta.keep), folder 20261209_132025. Three earlier arc runs crashed with std::bad_alloc at 2835, 3311 and 2780 s. The other nine ran without these.

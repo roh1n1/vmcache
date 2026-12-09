@@ -1,0 +1,10 @@
+Writing to policy_compare/results/20261209_063623
+disk quota (space, quota, limit):                  25012M  30720M    500G           24467       0       0        
+[1/1] arc (run 1 of 1)
+./policy_compare/run_policy_compare.sh: line 111: 2502103 Aborted                 env ${dbenv[@]+"${dbenv[@]}"} REPLACEMENT=$pol PHYSGB=$PHYSGB REMOTEGB=$REMOTEGB VIRTGB=$VIRTGB DATASIZE=$DATASIZE THREADS=$THREADS RUNFOR=$RUNFOR RNDREAD=0 NUMA_MIGRATE_METHOD=$NUMA_MIGRATE_METHOD BLOCK=$BLOCK timeout "${RUN_TIMEOUT:-$((RUNFOR + 900))}" "$BIN" > "$log" 2>&1
+   WARNING: exit code 134, see policy_compare/results/20261209_063623/logs/arc_run1.log
+Plotting...
+warning: arc_run1.log has no result (crashed or timed out), skipped
+no usable logs in policy_compare/results/20261209_063623/logs
+Plotting failed (needs python3 with matplotlib). Re-run: python3 policy_compare/plot_policy_compare.py policy_compare/results/20261209_063623
+Done: charts are in policy_compare/results/20261209_063623/plots_round*_7200s/, tables in policy_compare/results/20261209_063623/summary_round*_7200s.csv

@@ -1,0 +1,7 @@
+Writing to policy_compare/results/20261208_191906
+disk quota (space, quota, limit):                  24336M  30720M    500G           19934       0       0        
+[1/1] hyperbolic (run 1 of 1)
+Plotting...
+wrote policy_compare/results/20261208_191906/summary_round1_7200s.csv
+wrote 13 plots to policy_compare/results/20261208_191906/plots_round1_7200s
+Done: charts are in policy_compare/results/20261208_191906/plots_round*_7200s/, tables in policy_compare/results/20261208_191906/summary_round*_7200s.csv

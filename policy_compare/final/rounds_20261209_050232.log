@@ -1,0 +1,9 @@
+12-09 05:02 round 1: deleting the old database, then rebuilding it; policies: arc
+building the database (about 1.5 hours): built separately so that every measured run starts with empty memory
+12-09 06:36 arc at batch 1 for 7200 s
+FAILED: arc crashed (no saved database). Last log line: ts=2780 evictions=0 ssd_write_mb=0
+If evictions=0 and ssd_write_mb=0 the database file was never written: restore it with
+  cp /ssd_root/pillai37/bm.meta.keep /ssd_root/pillai37/bm.meta     (otherwise rebuild: delete /ssd_root/pillai37/bm and /ssd_root/pillai37/bm.meta)
+database kept at /ssd_root/pillai37/bm
+12-09 07:22 round 1 finished (exit 1)
+12-09 07:22 round failed: stopping, database left in place
